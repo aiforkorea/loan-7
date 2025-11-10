@@ -1,70 +1,81 @@
 # apps/loan/forms.py
 
 from flask_wtf import FlaskForm
-from wtforms import StringField, SubmitField, SelectField, HiddenField, IntegerField, TextAreaField, DecimalField, DateField
-from wtforms.validators import DataRequired, Length, Optional, NumberRange
-from wtforms.widgets import NumberInput
+from wtforms import SelectField, StringField, SubmitField
+from wtforms.validators import DataRequired, Length, Optional
 
-# 기본 필드 선택지
-GENDER_CHOICES = [('Male', '남성'), ('Female', '여성'), ('Other', '기타')]
-MARRIED_CHOICES = [('Yes', '기혼'), ('No', '미혼')]
-EDUCATION_CHOICES = [('Graduate', '대학원 졸업'), ('Not Graduate', '미졸업')]
-EMPLOYED_CHOICES = [('Yes', '자영업'), ('No', '비자영업')]
-PROPERTY_CHOICES = [('Urban', '도시'), ('Semiurban', '준도시'), ('Rural', '시골')]
-LOAN_DEFAULT_CHOICES = [('Yes', '연체'), ('No', '정상')]
-LOAN_STATUS_CHOICES = [('Approved', '승인'), ('Rejected', '거절')] # Loan Applicant Status
+# 공통 유효성 검사 옵션
+GENDER_CHOICES = [('', '선택'), ('Male', '남성'), ('Female', '여성')]
+MARRIED_CHOICES = [('', '선택'), ('Yes', '기혼'), ('No', '미혼')]
+EDUCATION_CHOICES = [('', '선택'), ('Graduate', '대학 졸업'), ('Not Graduate', '대학 미졸업')]
+EMPLOYED_CHOICES = [('', '선택'), ('Yes', '자영업'), ('No', '비자영업')]
 
-# --- 1. CustInfo 폼 ---
+
 class CustInfoForm(FlaskForm):
-    base_dt = DateField('정보 기준일', validators=[DataRequired()], format='%Y-%m-%d')
-    cust_id = HiddenField('고객 ID') 
-    
-    gender = SelectField('성별', choices=GENDER_CHOICES, validators=[Optional()])
-    married = SelectField('결혼여부', choices=MARRIED_CHOICES, validators=[Optional()])
-    education = SelectField('교육 수준', choices=EDUCATION_CHOICES, validators=[Optional()])
-    self_employed = SelectField('자영업 여부', choices=EMPLOYED_CHOICES, validators=[Optional()])
-    
-    submit = SubmitField('고객 정보 저장')
+    """사용자 정보 등록 및 수정 폼"""
+    gender = SelectField(
+        '성별',
+        choices=GENDER_CHOICES,
+        validators=[DataRequired(message='성별은 필수 항목입니다.')]
+    )
+    married = SelectField(
+        '결혼 여부',
+        choices=MARRIED_CHOICES,
+        validators=[DataRequired(message='결혼 여부는 필수 항목입니다.')]
+    )
+    education = SelectField(
+        '교육 수준',
+        choices=EDUCATION_CHOICES,
+        validators=[DataRequired(message='교육 수준은 필수 항목입니다.')]
+    )
+    self_employed = SelectField(
+        '자영업 여부',
+        choices=EMPLOYED_CHOICES,
+        validators=[DataRequired(message='자영업 여부는 필수 항목입니다.')]
+    )
+    submit = SubmitField('정보 저장')
 
-# --- 2. FamilyInfo 폼 ---
+
+class ExpertSearchForm(FlaskForm):
+    """전문가 고객 정보 검색 폼"""
+    search_type = SelectField(
+        '검색 기준',
+        choices=[
+            ('username', '사용자 이름'), 
+            ('email', '이메일'), 
+            ('cust_id', '고객 ID')
+        ],
+        validators=[DataRequired()]
+    )
+    search_query = StringField(
+        '검색어',
+        validators=[Optional(), Length(max=100)]
+    )
+    search_submit = SubmitField('검색')
+
+# FamilyInfo 전용 선택지
+LIVING_TOGETHER_CHOICES = [('', '선택'), ('Yes', '동거'), ('No', '비동거')]
+
 class FamilyInfoForm(FlaskForm):
-    base_dt = DateField('정보 기준일', validators=[DataRequired()], format='%Y-%m-%d')
-    cust_id = HiddenField('고객 ID')
-    family_cust_id = StringField('가족 구성원 ID', validators=[DataRequired(), Length(max=10)])
+    """가족 구성원 정보 등록 및 수정 폼"""
+    # FamilyInfo의 cust_id와 base_dt는 뷰에서 처리하므로 폼에 포함하지 않음
     
-    living_together = SelectField('동거 여부', choices=MARRIED_CHOICES, validators=[Optional()]) # Yes/No 사용
+    # family_cust_id는 사용자가 임의로 지정하기보다, 시스템이 GUID 등을 사용하는 것이 좋으나,
+    # 여기서는 사용자가 임의의 ID를 입력한다고 가정합니다 (Unique해야 함).
+    # 복합키의 일부이므로, 수정 시에는 HiddenField로 전달하고 등록 시에만 입력받는 구조가 좋으나,
+    # 여기서는 단순화를 위해 등록/수정에 모두 사용합니다.
+    family_cust_id = StringField(
+        '가족 구성원 식별자 (예: F-001)',
+        validators=[
+            DataRequired(message='식별자는 필수 항목입니다.'), 
+            Length(min=1, max=10)
+        ]
+    )
     
-    submit = SubmitField('가족 정보 저장')
-
-# --- 3. LoanDefaultAccount 폼 ---
-class LoanDefaultAccountForm(FlaskForm):
-    loan_account_id = StringField('계좌 ID', validators=[DataRequired(), Length(max=12)])
-    registration_date = DateField('연체 등록일', validators=[Optional()], format='%Y-%m-%d')
-    registration_time = StringField('등록 시간 (HHMMSS)', validators=[Optional(), Length(max=6)])
-    loan_default = SelectField('연체 여부', choices=LOAN_DEFAULT_CHOICES, validators=[Optional()])
+    living_together = SelectField(
+        '동거 여부',
+        choices=LIVING_TOGETHER_CHOICES,
+        validators=[DataRequired(message='동거 여부는 필수 항목입니다.')]
+    )
     
-    submit = SubmitField('연체 계좌 정보 저장')
-
-# --- 4. LoanApplicantInfo 폼 ---
-class LoanApplicantInfoForm(FlaskForm):
-    applicant_id = StringField('신청 ID', validators=[DataRequired(), Length(max=10)])
-    applicant_date = DateField('신청일', validators=[DataRequired()], format='%Y-%m-%d')
-    applicant_time = StringField('신청 시간 (HHMMSS)', validators=[DataRequired(), Length(max=6)])
-    cust_id = HiddenField('고객 ID') # User.id
-
-    applicant_income = IntegerField('신청인 수입', validators=[Optional(), NumberRange(min=0)], widget=NumberInput())
-    coapplicant_income = IntegerField('공동 신청인 수입', validators=[Optional(), NumberRange(min=0)], widget=NumberInput())
-    credit_history = DecimalField('신용 기록값', places=2, validators=[Optional(), NumberRange(min=0, max=1)], widget=NumberInput())
-    property_area = SelectField('주거 지역', choices=PROPERTY_CHOICES, validators=[Optional()])
-    loan_amount = IntegerField('대출 금액', validators=[Optional(), NumberRange(min=0)], widget=NumberInput())
-    loan_amount_term = IntegerField('대출 기간 (개월)', validators=[Optional(), NumberRange(min=1)], widget=NumberInput())
-    
-    loan_account_id = SelectField('연체 계좌 ID (선택)', choices=[('', '--- 선택 안 함 ---')], validators=[Optional()])
-    
-    submit = SubmitField('대출 신청 저장')
-    
-# --- 5. 학습 데이터 조회 폼 ---
-class FeatureTargetQueryForm(FlaskForm):
-    base_ym = StringField('기준 연월 (YYYYMM)', validators=[Optional(), Length(max=6)])
-    loan_status = SelectField('대출 상태 (정답지)', choices=[('', '--- 전체 ---')] + LOAN_STATUS_CHOICES, validators=[Optional()])
-    submit = SubmitField('조회')
+    submit = SubmitField('정보 저장/수정')

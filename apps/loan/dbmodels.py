@@ -103,7 +103,7 @@ class LoanApplicantInfo(db.Model):
 
 # apps/loan/dbmodels.py 파일 하단에 추가
 
-# --- 5. Ineligible_Loan_Model_Features_Target 모델 (특징 및 목표 변수) ---
+# --- 6. Ineligible_Loan_Model_Features_Target 모델 (특징 및 목표 변수) ---
 class IneligibleLoanModelFeaturesTarget(db.Model):
     __tablename__ = 'ineligible_loan_model_features_target'
     
