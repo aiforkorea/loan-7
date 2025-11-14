@@ -4,8 +4,8 @@ from apps.extensions import db
 from sqlalchemy import BigInteger, DECIMAL, PrimaryKeyConstraint, ForeignKeyConstraint, ForeignKey
 from sqlalchemy.orm import relationship
 
-# apps/dbmodels.py에 정의된 User 모델을 참조
-from apps.dbmodels import User 
+# apps/dbmodels.py에서 User, PredictionResult 모델을 참조한다고 가정
+from apps.dbmodels import User, PredictionResult 
 
 # --- 1. CustInfo 모델 (고객 기본 정보) ---
 class CustInfo(db.Model):
@@ -78,9 +78,10 @@ class LoanApplicantInfo(db.Model):
     
     # 💡 수정: db.String(8) -> db.Date
     applicant_date = db.Column(db.Date, nullable=False) 
-    applicant_time = db.Column(db.String(6), nullable=False)
+    applicant_time = db.Column(db.String(6), nullable=False)   # Date이므로 time은 필요없음. 다만, 마이그레이션시 필요
     
     # 💡 수정: String(10) -> Integer, users.username -> users.id 참조
+    # User 모델 참조
     cust_id = db.Column(db.Integer, ForeignKey('users.id'), nullable=False)
     
     applicant_income = db.Column(BigInteger, nullable=True)
@@ -89,17 +90,56 @@ class LoanApplicantInfo(db.Model):
     property_area = db.Column(db.String(10), nullable=True)
     loan_amount = db.Column(BigInteger, nullable=True)
     loan_amount_term = db.Column(db.Integer, nullable=True)
-    
+
+    # 심사 상태 (새로 추가)
+    loan_status = db.Column(db.String(20), default='심사대기', nullable=False) # '심사대기', '심사중', '승인', '거절'
+
     # FK: LoanDefaultAccount 참조
     loan_account_id = db.Column(db.String(12), ForeignKey('loan_default_account.loan_account_id'), nullable=True)
     
     # 관계: User.id를 참조하므로 primaryjoin 제거하고 단순하게 설정
-    applicant_user = relationship('User')
+#    applicant_user = relationship('User')
+    applicant_user = relationship('User', backref='loan_applications', lazy=True)
     # 내부 관계
     loan_account = relationship('LoanDefaultAccount', back_populates='loan_applicants')
 
     def __repr__(self):
         return f"<LoanApplicantInfo {self.applicant_id}>"
+
+# --- 5. LoanResult 모델 (PredictionResult 상속) ---
+class LoanResult(PredictionResult):
+    """
+    PredictionResult 모델을 상속받아 대출 예측 결과를 저장합니다.
+    Single Table Inheritance (STI)를 사용하여 부모 테이블 'prediction_results'에 저장됩니다.
+    """
+    
+    # STI의 경우 __tablename__을 명시적으로 선언하지 않음
+    # ForeignKey를 사용하여 부모 모델의 Primary Key를 참조합니다.
+    
+    # 부모 PredictionResult의 PK를 참조하는 Secondary Foreign Key이자 PK
+    id = db.Column(db.Integer, ForeignKey('prediction_results.id'), primary_key=True)
+    
+    # 대출 예측 결과에 특화된 필드 추가
+    # 어떤 대출 신청 건에 대한 예측인지 연결
+    applicant_id = db.Column(db.String(10), nullable=True, index=True, comment="대출 신청 ID")
+    
+    # 예측 시 사용된 주요 입력값 (선택 사항: 데이터 무결성 및 추적성 확보)
+    loan_amount = db.Column(db.BigInteger, nullable=True, comment="신청 대출 금액")
+    applicant_income = db.Column(db.BigInteger, nullable=True, comment="신청인 수입액")
+
+    # STI 설정을 통해 부모 모델에 이 자식 모델의 정체를 등록합니다.
+    __mapper_args__ = {
+        'polymorphic_identity': 'loan_prediction' # PredictionResult.type 필드에 저장될 값
+    }
+
+    def __repr__(self) -> str:
+        return (
+            f"<LoanResult("
+            f"user_id={self.user_id}, "
+            f"predicted_class='{self.predicted_class}', "
+            f"applicant_id='{self.applicant_id}'"
+            f")>"
+        )
 
 # apps/loan/dbmodels.py 파일 하단에 추가
 

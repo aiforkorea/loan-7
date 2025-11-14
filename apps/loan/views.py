@@ -1,21 +1,31 @@
 # apps/loan/views.py
 
+from decimal import Decimal
 from flask import render_template, redirect, url_for, flash, request, abort, current_app
 from flask_login import current_user, login_required
 from sqlalchemy import func
 from sqlalchemy import and_
-from datetime import date
+from datetime import date, datetime
 from . import loan
 from .forms import CustInfoForm, ExpertSearchForm
 from .forms import FamilyInfoForm
-from .dbmodels import CustInfo, FamilyInfo # FamilyInfo 모델 추가
-# apps/dbmodels에서 User, UserType, MatchStatus를 가져와야 함을 가정
-from apps.dbmodels import db, User, UserType 
+from .forms import LoanApplicationForm, ExpertApplicationSearchForm, ExpertDecisionForm
+# 1. apps/dbmodels에서 db, User, UserType, MatchStatus를 가져와야 함을 가정
+from apps.dbmodels import db, User, UserType # LoanResult는 loan/dbmodels에 정의됨
+# 2. Loan 모듈 모델 (apps/loan/dbmodels.py)
+from .dbmodels import CustInfo, FamilyInfo, LoanApplicantInfo, LoanResult
 from apps.extensions import db as main_db # 앱의 메인 DB 인스턴스
 # 추가
 from apps.decorators import expert_required, admin_required
 from flask_login import login_required
 
+import uuid # applicant_id 생성을 위해 추가
+
+# services.py의 MLService 클래스 로딩
+from .services import MLService # 새로 정의된 서비스 임포트
+# MLService 인스턴스 초기화 (앱 컨텍스트 내에서 실행되어야 함)
+# 실제 애플리케이션 팩토리에서는 앱 컨텍스트에 바인딩하는 것이 좋습니다.
+# 여기서는 뷰 함수 내에서 필요할 때마다 인스턴스를 생성합니다. (/apply 에서 확인)
 
 
 # 커스텀 데코레이터 정의 (apps.decorators 등에서 정의되어야 함을 가정)
@@ -318,5 +328,183 @@ def user_family_delete(family_id):
         
     return redirect(url_for('loan.user_family_manage'))
 
+# -------------------- 사용자(User) LoanApplicantInfo CRUD --------------------
+# 일부 수정
+@loan.route('/apply', methods=['GET', 'POST'])
+@login_required
+def user_apply():
+    """사용자: 대출 신청 (Create)"""
+    
+    # CustInfo 등록 여부 확인 (신청 필수 조건)
+    latest_cust_info = CustInfo.query.filter_by(cust_id=current_user.id) \
+                                     .order_by(CustInfo.base_dt.desc()) \
+                                     .first()
+                                     
+    if not latest_cust_info:
+        flash('대출 신청 전에 먼저 고객 기본 정보를 등록해 주세요.', 'warning')
+        return redirect(url_for('loan.user_register'))
+        
+    form = LoanApplicationForm()
+    
+    if form.validate_on_submit():
+        try:
+            # 1. 대출 신청 레코드 생성(CREATE)
+            # 신청 ID 생성 (간단한 UUID 기반)
+            new_applicant_id = 'AP-' + str(uuid.uuid4()).split('-')[0].upper()
+            
+            # 신용 기록 (Credit History)은 여기서는 임의로 1.00으로 가정하거나,
+            # 별도 API를 통해 조회해야 함. 여기서는 더미 값 사용.
+            dummy_credit_history = Decimal('1.00') 
+            
+            # 현재 시각을 'HHMMSS' 형식 등의 문자열로 포맷
+            current_time_str = datetime.now().strftime("%H%M%S")
+            new_application = LoanApplicantInfo(
+                applicant_id=new_applicant_id,
+                applicant_date=date.today(),
+                applicant_time=current_time_str,  # <--- 유효한 시간 값 설정
+                cust_id=current_user.id,
+                applicant_income=form.applicant_income.data,
+                coapplicant_income=form.coapplicant_income.data,
+                loan_amount=form.loan_amount.data,
+                loan_amount_term=form.loan_amount_term.data,
+                property_area=form.property_area.data,
+                credit_history=dummy_credit_history, # 더미 값 사용
+                loan_status='심사대기'
+            )
+            main_db.session.add(new_application)
+            main_db.session.flush()   # ID 확보를 위한 임시 커밋
+
+            # ---
+            # 2. ML 예측 실행 및 결과 저장( ML 추가한 내용 )
+            ml_service = MLService()
+            ml_service.run_prediction_and_save(new_application)
+            # 최종 커밋
+            main_db.session.commit()
+            # ---
+
+            flash('대출 신청이 성공적으로 접수되었습니다. 예측 심사 완료', 'success')  # 일부 워드 수정
+            return redirect(url_for('loan.user_applications'))
+            
+        except Exception as e:
+            main_db.session.rollback()
+            current_app.logger.error(f"대출 신청 오류: {e}")
+            flash('대출 신청 중 오류가 발생했습니다.', 'danger')
+
+    return render_template('loan/user_apply.html', form=form, title='대출 신청')
+
+
+@loan.route('/applications', methods=['GET'])
+@login_required
+def user_applications():
+    """사용자: 자신의 신청 내역 조회 (Read)"""
+    page = request.args.get('page', 1, type=int)
+    per_page = 10
+    
+    # 자신의 신청 내역만 조회
+    query = LoanApplicantInfo.query.filter_by(cust_id=current_user.id)
+    
+    pagination = query.order_by(LoanApplicantInfo.applicant_date.desc()).paginate(
+        page=page, per_page=per_page, error_out=False
+    )
+    
+    filtered_args = {k: v for k, v in request.args.items() if k != 'page'}
+
+    return render_template('loan/user_applications.html', 
+                           pagination=pagination, 
+                           filtered_args=filtered_args,
+                           title='나의 대출 신청 내역')
+
+
+# -------------------- 전문가(Expert) LoanApplicantInfo CRUD (Read/Update) --------------------
+
+@loan.route('/expert/applications', methods=['GET'])
+@expert_required
+def expert_applications():
+    """전문가: 심사 대상 신청서 목록 조회 (Read)"""
+    form = ExpertApplicationSearchForm(request.args)
+    page = request.args.get('page', 1, type=int)
+    per_page = 10
+    
+    query = LoanApplicantInfo.query.join(User, User.id == LoanApplicantInfo.cust_id)
+    
+    search_type = form.search_type.data
+    search_query = form.search_query.data
+    status_filter = form.status_filter.data
+    
+    # 1. 검색어 필터링
+    if search_query:
+        if search_type == 'applicant_id':
+            query = query.filter(LoanApplicantInfo.applicant_id.ilike(f'%{search_query}%'))
+        elif search_type == 'cust_id' and search_query.isdigit():
+            query = query.filter(LoanApplicantInfo.cust_id == int(search_query))
+    
+    # 2. 상태 필터링
+    if status_filter:
+        query = query.filter(LoanApplicantInfo.loan_status == status_filter)
+            
+    # 정렬 및 페이지네이션
+    pagination = query.order_by(LoanApplicantInfo.applicant_date.desc()).paginate(
+        page=page, per_page=per_page, error_out=False
+    )
+    
+    filtered_args = {k: v for k, v in request.args.items() if k != 'page'}
+
+    return render_template('loan/expert_applications.html', 
+                           form=form, 
+                           pagination=pagination, 
+                           filtered_args=filtered_args,
+                           title='심사 대상 신청서 목록')
+
+# -- 전문가용 ML 수정
+@loan.route('/expert/decision/<string:applicant_id>', methods=['GET', 'POST'])
+@expert_required
+def expert_decision(applicant_id):
+    """전문가: 심사 및 상태 변경 (Read & Update) - 예측 결과가 없으면 재실행"""
+    
+    # 1. 신청서 조회
+    application = LoanApplicantInfo.query.filter_by(applicant_id=applicant_id).first_or_404()
+    
+    # 2. 연체 예측 결과 조회
+    # LoanResult 모델에서 PredictionResult 부모 필드(predicted_class)를 조회
+    prediction = LoanResult.query.filter_by(applicant_id=applicant_id).first()
+    
+    # -- 추가본
+    # 3. 위에서 prediction이 없으면 즉 예측 결과가 없으면, 강제로 ML 재실행
+
+    if not prediction:
+        flash('예측 결과가 없어 모델을 재실행합니다.', 'info')
+        try:
+            ml_service = MLService()
+            prediction = ml_service.run_prediction_and_save(application)
+        except Exception as e:
+            current_app.logger.error(f"예측 재실행 오류: {e}")
+            flash('예측 시스템 재실행 중 치명적인 오류가 발생했습니다.', 'danger')
+            prediction = None
+
+    # 4. 폼 초기화
+    form = ExpertDecisionForm(loan_status=application.loan_status)
+    
+    if form.validate_on_submit():
+        # Update 로직
+        try:
+            application.loan_status = form.loan_status.data
+            # 전문가 코멘트 저장을 위한 필드가 LoanApplicantInfo에 없으므로,
+            # 별도 Log 테이블이나 LoanApplicantInfo에 필드 추가 필요.
+            # 여기서는 상태만 변경한다고 가정.
+            main_db.session.commit()
+            
+            flash(f"신청서 ID {applicant_id}의 심사 상태가 '{application.loan_status}'(으)로 변경되었습니다.", 'success')
+            return redirect(url_for('loan.expert_applications'))
+            
+        except Exception as e:
+            main_db.session.rollback()
+            current_app.logger.error(f"심사 결정 오류: {e}")
+            flash('심사 결정 중 오류가 발생했습니다.', 'danger')
+
+    return render_template('loan/expert_decision.html', 
+                           application=application, 
+                           prediction=prediction,
+                           form=form,
+                           title=f'심사 결정: {applicant_id}')
 
 

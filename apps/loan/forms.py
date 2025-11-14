@@ -1,8 +1,11 @@
 # apps/loan/forms.py
 
 from flask_wtf import FlaskForm
-from wtforms import SelectField, StringField, SubmitField
-from wtforms.validators import DataRequired, Length, Optional
+from wtforms import SelectField, StringField, SubmitField, IntegerField, TextAreaField
+from wtforms.validators import DataRequired, Length, Optional, NumberRange, Regexp, InputRequired
+from decimal import Decimal
+
+
 
 # 공통 유효성 검사 옵션
 GENDER_CHOICES = [('', '선택'), ('Male', '남성'), ('Female', '여성')]
@@ -79,3 +82,83 @@ class FamilyInfoForm(FlaskForm):
     )
     
     submit = SubmitField('정보 저장/수정')
+
+# -------------------- LoanApplicantInfo Forms --------------------
+
+class LoanApplicationForm(FlaskForm):
+    """사용자: 대출 신청 폼"""
+    
+    applicant_income = IntegerField(
+        '신청자 연 수입 (원)',
+        validators=[InputRequired(message='필수 항목입니다.'), NumberRange(min=1000000, message='최소 100만원 이상 입력하세요.')]
+    )
+    coapplicant_income = IntegerField(
+        '공동 신청자 수입 (원, 없으면 0)',
+        default=0,
+        validators=[InputRequired(message='필수 항목입니다.')]
+    )
+    loan_amount = IntegerField(
+        '대출 희망 금액 (원)',
+        validators=[InputRequired(message='필수 항목입니다.'), NumberRange(min=1000000, message='최소 100만원 이상 입력하세요.')]
+    )
+    loan_amount_term = IntegerField(
+        '대출 희망 기간 (개월)',
+        validators=[InputRequired(message='필수 항목입니다.'), NumberRange(min=12, max=360, message='12개월에서 360개월 사이로 입력하세요.')]
+    )
+    property_area = SelectField(
+        '주거 지역',
+        choices=[('', '선택'), ('Urban', '도시'), ('Semiurban', '준도시'), ('Rural', '교외')],
+        validators=[DataRequired(message='주거 지역을 선택하세요.')]
+    )
+    # credit_history는 보통 시스템에서 조회하므로 폼에서는 제외하거나 Readonly로 처리
+    
+    submit = SubmitField('대출 신청')
+
+
+class ExpertApplicationSearchForm(FlaskForm):
+    """전문가: 신청서 검색 폼 (상태 필터 추가)"""
+    
+    search_type = SelectField(
+        '검색 기준',
+        choices=[
+            ('applicant_id', '신청 ID'),
+            ('cust_id', '고객 ID')
+        ],
+        validators=[DataRequired()]
+    )
+    search_query = StringField(
+        '검색어',
+        validators=[Optional(), Length(max=100)]
+    )
+    status_filter = SelectField(
+        '상태 필터',
+        choices=[
+            ('', '전체'),
+            ('심사대기', '심사대기'),
+            ('심사중', '심사중'),
+            ('승인', '승인'),
+            ('거절', '거절')
+        ],
+        default='심사대기', # 기본값: 심사대기
+        validators=[Optional()]
+    )
+    search_submit = SubmitField('검색')
+
+
+class ExpertDecisionForm(FlaskForm):
+    """전문가: 심사 결정 및 상태 변경 폼"""
+    
+    loan_status = SelectField(
+        '심사 결과 상태',
+        choices=[
+            ('심사중', '심사중'),
+            ('승인', '승인'),
+            ('거절', '거절')
+        ],
+        validators=[DataRequired(message='심사 상태를 선택하세요.')]
+    )
+    expert_notes = TextAreaField(
+        '전문가 코멘트',
+        validators=[Optional(), Length(max=500)]
+    )
+    submit_decision = SubmitField('심사 결정 및 상태 변경')
